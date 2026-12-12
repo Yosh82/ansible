@@ -1,0 +1,48 @@
+---
+- name: Patch Debian and Ubuntu hosts
+  hosts: debian_ubuntu
+  become: true
+  gather_facts: false
+
+  tasks:
+    - name: Upgrade packages
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+        upgrade: safe
+      register: upgrade_result
+
+    - name: Remove unused dependencies
+      ansible.builtin.apt:
+        autoremove: true
+        purge: false
+      register: autoremove_result
+
+    - name: Check reboot status
+      ansible.builtin.stat:
+        path: /var/run/reboot-required
+      register: reboot_flag
+
+    - name: Build host summary
+      ansible.builtin.set_fact:
+        upgraded_pkgs: >-
+          {{
+            (upgrade_result.stdout_lines | default([]))
+            | select('match', '^Inst ')
+            | map('regex_replace', '^Inst (\S+).*', '\1')
+            | list
+          }}
+        removed_pkgs: >-
+          {{
+            (autoremove_result.stdout_lines | default([]))
+            | select('match', '^Remv ')
+            | map('regex_replace', '^Remv (\S+).*', '\1')
+            | list
+          }}
+
+    - name: Summary
+      ansible.builtin.debug:
+        msg:
+          - "Upgraded ({{ upgraded_pkgs | length }}): {{ upgraded_pkgs | join(', ') if upgraded_pkgs else 'none' }}"
+          - "Removed ({{ removed_pkgs | length }}): {{ removed_pkgs | join(', ') if removed_pkgs else 'none' }}"
+          - "Reboot: {{ 'required' if reboot_flag.stat.exists else 'not required' }}"
